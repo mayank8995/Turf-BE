@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 process.env.NODE_ENV = 'test';
 process.env.MONGO_URI = 'mongodb://mocked-in-tests/none';
 process.env.JWT_SECRET = 'test-secret';
+process.env.WEATHERAPI_KEY = ''; // Open-Meteo only here; WeatherAPI has its own tests
 process.env.GEOCODER_COUNTRY_CODES = '';
 
 const { default: request } = await import('supertest');

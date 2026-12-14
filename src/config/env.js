@@ -68,6 +68,15 @@ export const env = {
     failureCacheTtlMs: Number(process.env.WEATHER_FAILURE_CACHE_TTL_MS) || 60 * 1000,
     forecastDays: 16, // Open-Meteo forecast horizon
   },
+  // WeatherAPI.com (free plan, needs WEATHERAPI_KEY). Used first for the next `days` days because
+  // its quota is tied to the key, not the server's shared IP. Open-Meteo covers later dates and
+  // is the fallback whenever WeatherAPI fails. Leave the key empty to use Open-Meteo only.
+  weatherApi: {
+    key: (process.env.WEATHERAPI_KEY || '').trim(),
+    baseUrl: process.env.WEATHERAPI_BASE_URL || 'https://api.weatherapi.com',
+    days: Number(process.env.WEATHERAPI_DAYS ?? 3),
+    cacheTtlMs: Number(process.env.WEATHERAPI_CACHE_TTL_MS) || 15 * 60 * 1000,
+  },
   booking: {
     // Booking a slot whose chance of rain is above this % needs explicit acknowledgement.
     rainWarningThreshold: Number(process.env.RAIN_WARNING_THRESHOLD ?? 60),
