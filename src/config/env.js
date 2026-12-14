@@ -55,11 +55,16 @@ export const env = {
   // Turfs are assumed to be in this timezone (slot times, "today", weather hours).
   timezone: normalizeTimezone(process.env.APP_TIMEZONE || 'Asia/Kolkata'),
   weather: {
-    // Open-Meteo forecast API (free, no key; non-commercial use).
+    // Open-Meteo free forecast API: no key, non-commercial use, limits counted per IP address
+    // (on shared hosts like Render other apps share that quota, hence the call reduction below).
     baseUrl: process.env.WEATHER_BASE_URL || 'https://api.open-meteo.com',
+    // Forecasts are cached per area: coordinates rounded to this many decimals (2 ≈ 1 km).
+    gridDecimals: Number(process.env.WEATHER_GRID_DECIMALS ?? 2),
+    // After HTTP 429, stop calling for Retry-After seconds, or this long if the header is missing.
+    rateLimitBackoffMs: Number(process.env.WEATHER_RATE_LIMIT_BACKOFF_MS) || 10 * 60 * 1000,
     // Kept short on purpose: slow weather must never hold up slot listing or booking.
     timeoutMs: Number(process.env.WEATHER_TIMEOUT_MS) || 2500,
-    cacheTtlMs: Number(process.env.WEATHER_CACHE_TTL_MS) || 30 * 60 * 1000,
+    cacheTtlMs: Number(process.env.WEATHER_CACHE_TTL_MS) || 60 * 60 * 1000,
     failureCacheTtlMs: Number(process.env.WEATHER_FAILURE_CACHE_TTL_MS) || 60 * 1000,
     forecastDays: 16, // Open-Meteo forecast horizon
   },

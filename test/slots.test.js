@@ -15,7 +15,8 @@ const { default: app } = await import('../src/app.js');
 const { Turf } = await import('../src/models/turf.model.js');
 const { Booking } = await import('../src/models/booking.model.js');
 const { signToken } = await import('../src/utils/jwt.js');
-const { clearWeatherCache } = await import('../src/services/weather.service.js');
+const { clearWeatherCache, getHourlyRainChance } = await import('../src/services/weather.service.js');
+const { addDays } = await import('../src/utils/time.js');
 
 mongoose.set('bufferCommands', false);
 
@@ -46,22 +47,27 @@ const RAIN = { '06': 10, '07': 20, '08': 60, '09': 61, '10': 90, '11': 0 };
 
 // --- mocks -------------------------------------------------------------------
 
-function openMeteoBody(date, rain = RAIN) {
+// Answers like Open-Meteo: hourly data for every date from start_date to end_date.
+function openMeteoBody(url, rainFor) {
+  const q = new URL(url).searchParams;
   const time = [];
   const precipitation_probability = [];
-  for (let h = 0; h < 24; h++) {
-    const hh = String(h).padStart(2, '0');
-    time.push(`${date}T${hh}:00`);
-    precipitation_probability.push(rain[hh] ?? 5);
+  for (let d = q.get('start_date'); d <= q.get('end_date'); d = addDays(d, 1)) {
+    for (let h = 0; h < 24; h++) {
+      const hh = String(h).padStart(2, '0');
+      time.push(`${d}T${hh}:00`);
+      precipitation_probability.push(rainFor(hh, d) ?? 5);
+    }
   }
   return { hourly: { time, precipitation_probability } };
 }
 
 function mockWeather(rain = RAIN) {
-  return mock.method(globalThis, 'fetch', async (url) => {
-    const date = new URL(url).searchParams.get('start_date');
-    return { ok: true, status: 200, json: async () => openMeteoBody(date, rain) };
-  });
+  return mock.method(globalThis, 'fetch', async (url) => ({
+    ok: true,
+    status: 200,
+    json: async () => openMeteoBody(url, (hh) => rain[hh]),
+  }));
 }
 
 function mockWeatherDown(status = 503) {
@@ -142,11 +148,13 @@ describe('GET /turfs/:id/slots', () => {
     assert.equal(s['10:00'].rainChance, 90);
 
     const q = new URL(fetchMock.mock.calls[0].arguments[0]).searchParams;
-    assert.equal(q.get('latitude'), '18.5204');
-    assert.equal(q.get('longitude'), '73.8567');
+    assert.equal(q.get('latitude'), '18.52'); // rounded to the shared ~1 km area
+    assert.equal(q.get('longitude'), '73.86');
     assert.equal(q.get('hourly'), 'precipitation_probability');
     assert.equal(q.get('timezone'), 'Asia/Kolkata');
-    assert.equal(q.get('start_date'), TOMORROW);
+    // One call fetches the whole 16-day window, not just the requested date.
+    assert.equal(q.get('start_date'), TODAY);
+    assert.equal(q.get('end_date'), '2026-12-29');
   });
 
   it('defaults to today and marks started slots as past', async () => {
@@ -405,4 +413,96 @@ describe('double-booking protection', () => {
   });
 
   const book = (body) => request(app).post(bookUrl).set('Authorization', `Bearer ${token}`).send(body);
+});
+
+// --- rate limiting / call reduction --------------------------------------------
+
+describe('weather call reduction and rate limiting', () => {
+  const PUNE = { lat: 18.5204, lng: 73.8567 };
+
+  it('serves every date in the window from a single call', async () => {
+    const fetchMock = mockWeather();
+    for (const date of [TODAY, TOMORROW, '2026-12-20', '2026-12-29']) {
+      const w = await getHourlyRainChance({ ...PUNE, date });
+      assert.equal(w.available, true, date);
+    }
+    assert.equal(fetchMock.mock.callCount(), 1);
+  });
+
+  it('shares one forecast between turfs ~1 km apart, but not across a city', async () => {
+    const fetchMock = mockWeather();
+    await getHourlyRainChance({ lat: 18.5204, lng: 73.8567, date: TOMORROW });
+    await getHourlyRainChance({ lat: 18.5221, lng: 73.8589, date: TOMORROW }); // same 0.01° cell
+    assert.equal(fetchMock.mock.callCount(), 1);
+    await getHourlyRainChance({ lat: 18.559, lng: 73.7868, date: TOMORROW }); // Baner, ~8 km away
+    assert.equal(fetchMock.mock.callCount(), 2);
+  });
+
+  it('merges concurrent requests for the same area into one call', async () => {
+    let release;
+    const gate = new Promise((r) => (release = r));
+    const fetchMock = mock.method(globalThis, 'fetch', async (url) => {
+      await gate;
+      return { ok: true, status: 200, json: async () => openMeteoBody(url, (hh) => RAIN[hh]) };
+    });
+    const pending = Array.from({ length: 5 }, () => getHourlyRainChance({ ...PUNE, date: TOMORROW }));
+    release();
+    const results = await Promise.all(pending);
+    assert.equal(fetchMock.mock.callCount(), 1);
+    assert.ok(results.every((r) => r.available && r.byHour['10'] === 90));
+  });
+
+  it('after HTTP 429, stops calling for Retry-After seconds, then tries again', async () => {
+    const limited = mock.method(globalThis, 'fetch', async () => ({
+      ok: false,
+      status: 429,
+      headers: new Headers({ 'retry-after': '120' }),
+      json: async () => ({ error: true, reason: 'Daily API request limit exceeded' }),
+    }));
+    assert.deepEqual(await getHourlyRainChance({ ...PUNE, date: TOMORROW }), { available: false, reason: 'http_429' });
+    // A different area (no cache entry) still makes no call while paused.
+    const other = await getHourlyRainChance({ lat: 19.13, lng: 72.83, date: TOMORROW });
+    assert.deepEqual(other, { available: false, reason: 'http_429' });
+    assert.equal(limited.mock.callCount(), 1);
+
+    mock.timers.tick(121_000);
+    limited.mock.restore();
+    const fetchMock = mockWeather();
+    const w = await getHourlyRainChance({ lat: 19.13, lng: 72.83, date: TOMORROW });
+    assert.equal(w.available, true);
+    assert.equal(fetchMock.mock.callCount(), 1);
+  });
+
+  it('uses the default backoff when 429 has no Retry-After header', async () => {
+    const limited = mock.method(globalThis, 'fetch', async () => ({
+      ok: false,
+      status: 429,
+      headers: new Headers(),
+      json: async () => ({}),
+    }));
+    await getHourlyRainChance({ ...PUNE, date: TOMORROW });
+    mock.timers.tick(9 * 60_000); // default backoff is 10 minutes
+    await getHourlyRainChance({ lat: 19.13, lng: 72.83, date: TOMORROW });
+    assert.equal(limited.mock.callCount(), 1);
+  });
+
+  it('slots and bookings still work while rate limited', async () => {
+    mock.method(globalThis, 'fetch', async () => ({
+      ok: false,
+      status: 429,
+      headers: new Headers(),
+      json: async () => ({}),
+    }));
+    mockBookedSlots();
+    const slots = await request(app).get(slotsUrl(TOMORROW));
+    assert.equal(slots.status, 200);
+    assert.deepEqual(slots.body.data.weather, { available: false, reason: 'http_429' });
+
+    mockBookingSave();
+    const booked = await request(app)
+      .post(bookUrl)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ date: TOMORROW, startTime: '10:00' });
+    assert.equal(booked.status, 201);
+  });
 });

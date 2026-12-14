@@ -60,3 +60,10 @@ export function nowInTimezone(timeZone, now = new Date()) {
 export function daysBetween(fromDate, toDate) {
   return Math.round((Date.parse(`${toDate}T00:00:00Z`) - Date.parse(`${fromDate}T00:00:00Z`)) / 86_400_000);
 }
+
+/** Adds whole days to a YYYY-MM-DD date. */
+export function addDays(date, days) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}

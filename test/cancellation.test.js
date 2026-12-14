@@ -18,6 +18,7 @@ const { Turf } = await import('../src/models/turf.model.js');
 const { Booking } = await import('../src/models/booking.model.js');
 const { signToken } = await import('../src/utils/jwt.js');
 const { clearWeatherCache } = await import('../src/services/weather.service.js');
+const { addDays } = await import('../src/utils/time.js');
 const { computeRefund } = await import('../src/services/refund.service.js');
 
 mongoose.set('bufferCommands', false);
@@ -61,18 +62,27 @@ function makeBooking(overrides = {}) {
 
 // --- mocks -------------------------------------------------------------------
 
-function mockWeather(rainByHour = {}) {
-  return mock.method(globalThis, 'fetch', async (url) => {
-    const date = new URL(url).searchParams.get('start_date');
-    const time = [];
-    const precipitation_probability = [];
+// Answers like Open-Meteo: hourly data for every date from start_date to end_date.
+function openMeteoBody(url, rainFor) {
+  const q = new URL(url).searchParams;
+  const time = [];
+  const precipitation_probability = [];
+  for (let d = q.get('start_date'); d <= q.get('end_date'); d = addDays(d, 1)) {
     for (let h = 0; h < 24; h++) {
       const hh = String(h).padStart(2, '0');
-      time.push(`${date}T${hh}:00`);
-      precipitation_probability.push(rainByHour[hh] ?? 5);
+      time.push(`${d}T${hh}:00`);
+      precipitation_probability.push(rainFor(hh, d) ?? 5);
     }
-    return { ok: true, status: 200, json: async () => ({ hourly: { time, precipitation_probability } }) };
-  });
+  }
+  return { hourly: { time, precipitation_probability } };
+}
+
+function mockWeather(rainByHour = {}) {
+  return mock.method(globalThis, 'fetch', async (url) => ({
+    ok: true,
+    status: 200,
+    json: async () => openMeteoBody(url, (hh) => rainByHour[hh]),
+  }));
 }
 
 function mockWeatherDown() {
