@@ -29,6 +29,11 @@ export function normalizeTimezone(raw) {
   return tz;
 }
 
+function num(name, fallback) {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
 const required = ['MONGO_URI', 'JWT_SECRET'];
 for (const key of required) {
   if (!process.env[key]) {
@@ -76,6 +81,21 @@ export const env = {
     baseUrl: process.env.WEATHERAPI_BASE_URL || 'https://api.weatherapi.com',
     days: Number(process.env.WEATHERAPI_DAYS ?? 3),
     cacheTtlMs: Number(process.env.WEATHERAPI_CACHE_TTL_MS) || 15 * 60 * 1000,
+  },
+  rateLimit: {
+    enabled: process.env.RATE_LIMIT_ENABLED !== 'false',
+    // Hops of reverse proxy in front of the app (Render/Heroku/etc: 1). Needed so the limiter sees
+    // each client's real IP instead of the proxy's. Keep 0 when the app is reached directly,
+    // otherwise clients could fake their IP with an X-Forwarded-For header.
+    trustProxy: Number(process.env.TRUST_PROXY ?? 0),
+    // Every /api/v1 request, per IP.
+    global: { windowMs: num('RATE_LIMIT_WINDOW_MS', 15 * 60_000), limit: num('RATE_LIMIT_MAX', 300) },
+    // Failed logins only, per IP (successful logins don't count).
+    login: { windowMs: num('LOGIN_RATE_LIMIT_WINDOW_MS', 15 * 60_000), limit: num('LOGIN_RATE_LIMIT_MAX', 10) },
+    // New accounts, per IP.
+    register: { windowMs: num('REGISTER_RATE_LIMIT_WINDOW_MS', 60 * 60_000), limit: num('REGISTER_RATE_LIMIT_MAX', 5) },
+    // Booking, cancelling and turf changes, per logged-in user.
+    writes: { windowMs: num('WRITE_RATE_LIMIT_WINDOW_MS', 10 * 60_000), limit: num('WRITE_RATE_LIMIT_MAX', 30) },
   },
   booking: {
     // Booking a slot whose chance of rain is above this % needs explicit acknowledgement.

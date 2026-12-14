@@ -80,6 +80,12 @@ The seed and clear scripts refuse to run when `NODE_ENV=production`.
 | `FULL_REFUND_HOURS` | | `24` | Cancel at least this many hours ahead for a 100% refund |
 | `LATE_CANCEL_REFUND_PERCENT` | | `50` | Refund % for later cancellations |
 | `RAIN_REFUND_THRESHOLD` | | `60` | Rain % above which a late cancellation is still 100% |
+| `TRUST_PROXY` | | `0` | Number of reverse proxies in front of the app. **Set `1` on Render**, see [Rate limiting](#rate-limiting). |
+| `RATE_LIMIT_ENABLED` | | `true` | `false` turns all rate limits off |
+| `RATE_LIMIT_MAX` / `_WINDOW_MS` | | `300` / 15 min | All API requests, per IP |
+| `LOGIN_RATE_LIMIT_MAX` / `_WINDOW_MS` | | `10` / 15 min | Failed logins, per IP |
+| `REGISTER_RATE_LIMIT_MAX` / `_WINDOW_MS` | | `5` / 1 h | Sign-ups, per IP |
+| `WRITE_RATE_LIMIT_MAX` / `_WINDOW_MS` | | `30` / 10 min | Bookings, cancellations and turf changes, per user |
 
 ### Seed data
 
@@ -115,6 +121,19 @@ Errors look like `{ success: false, message, code?, details? }`. Notable codes:
 - `RAIN_RISK_UNACKNOWLEDGED`: rain chance is above 60%; resend with `acknowledgeRainRisk: true`.
 - `REFUND_CHANGED`: the refund changed since the quote; confirm again.
 - `SLOT_STARTED`: the slot has started and can't be cancelled.
+
+## Rate limiting
+
+| Applies to | Limit | Counted per |
+|---|---|---|
+| Every `/api/v1` request (except `/health`) | 300 per 15 min | IP |
+| `POST /auth/login` | 10 **failed** attempts per 15 min | IP |
+| `POST /auth/register` | 5 per hour | IP |
+| Booking, cancelling, adding/editing/deleting a turf | 30 per 10 min | Logged-in user |
+
+When a limit is hit, the API returns **429** with `code: "RATE_LIMITED"` and `details.retryAfterSeconds`, plus a `Retry-After` header. Every response carries standard `RateLimit` / `RateLimit-Policy` headers. All limits can be changed through environment variables.
+
+**On Render (or any host behind a proxy), set `TRUST_PROXY=1`.** Otherwise every request appears to come from the proxy's IP, and all users share one limit. Keep it `0` when the app is reached directly, otherwise clients could fake their IP with an `X-Forwarded-For` header.
 
 ## Data model
 
@@ -175,5 +194,6 @@ If the weather services are slow or down, slots and bookings still work with `ra
 - **Basic auth.**
   - JWT only: no refresh tokens, logout or password reset.
   - Any logged-in user can add a turf; the `owner` role isn't enforced.
+- **Rate-limit counters are kept in memory**, per server instance. They reset on restart, and multiple instances count separately. A shared store such as Redis would be needed to scale out.
 - **Startup changes booking indexes.** It drops any booking index not defined in the code.
 - **Tests don't use a real database.** They mock MongoDB, so the unique-index behaviour is simulated rather than tested against a real MongoDB.
