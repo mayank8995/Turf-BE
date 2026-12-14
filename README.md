@@ -1,0 +1,179 @@
+# Sports Turf – Backend
+
+A small platform where players find sports turfs near them, see which hourly slots are free and how likely rain is for each slot, and book with a fair refund if rain spoils the game.
+
+This repo is the REST API: Node.js, Express 5, MongoDB with Mongoose.
+
+## Live demo
+
+- **App:** https://turf-fe.vercel.app/
+- **Demo login:** `owner1@turf.test` / `Password@123`
+
+The seed script creates this account along with the other demo data. See [Seed data](#seed-data).
+
+## Run it locally
+
+### Prerequisites
+
+- **Node.js 22+:** the test script uses `node --test` with a glob.
+- **MongoDB:** a local instance (`mongodb://127.0.0.1:27017`) or a MongoDB Atlas cluster.
+- **Optional:** a free [WeatherAPI.com](https://www.weatherapi.com/) key. Without one, the app uses Open-Meteo only.
+
+### Steps
+
+```bash
+# 1. Install dependencies
+npm install
+
+# 2. Create your env file and fill it in
+cp .env.example .env
+#    Set at least MONGO_URI and JWT_SECRET (any long random string), e.g.
+#    node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+
+# 3. Load demo users, turfs and bookings
+npm run seed
+
+# 4. Start the API with auto-reload, at http://localhost:5000
+npm run dev
+
+# 5. Check it is up
+curl http://localhost:5000/api/v1/health
+```
+
+On startup the server connects to MongoDB and makes sure the unique booking index exists before it accepts requests (see [Data model](#data-model)).
+
+### Scripts
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Start with auto-reload (nodemon) |
+| `npm start` | Start without auto-reload |
+| `npm test` | Run the test suite. Database and external APIs are mocked; no MongoDB or network needed. |
+| `npm run seed` | Add demo data. Stops if it is already there. |
+| `npm run seed -- --fresh` | Delete **all** users, turfs and bookings, then seed |
+| `npm run db:clear -- --yes` | Delete **all** users, turfs and bookings |
+
+The seed and clear scripts refuse to run when `NODE_ENV=production`.
+
+### Environment variables
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `MONGO_URI` | yes | – | MongoDB connection string |
+| `JWT_SECRET` | yes | – | Secret for signing login tokens |
+| `PORT` | | `5000` | HTTP port |
+| `NODE_ENV` | | `development` | `development` / `production` / `test` |
+| `JWT_EXPIRES_IN` | | `7d` | Login token lifetime |
+| `APP_TIMEZONE` | | `Asia/Kolkata` | Timezone all turfs operate in. Spelling is corrected automatically; an invalid zone stops startup. |
+| `WEATHERAPI_KEY` | | – | WeatherAPI.com key. If unset, only Open-Meteo is used. |
+| `WEATHERAPI_DAYS` | | `3` | How many days ahead WeatherAPI is used for |
+| `WEATHERAPI_CACHE_TTL_MS` | | `900000` | WeatherAPI cache time (15 min) |
+| `WEATHER_BASE_URL` | | Open-Meteo | Open-Meteo base URL |
+| `WEATHER_TIMEOUT_MS` | | `2500` | Weather request timeout |
+| `WEATHER_CACHE_TTL_MS` | | `3600000` | Open-Meteo cache time (1 h) |
+| `WEATHER_RATE_LIMIT_BACKOFF_MS` | | `600000` | Pause after a 429 response if no `Retry-After` header |
+| `GEOCODER_BASE_URL` | | Nominatim | Geocoder base URL |
+| `GEOCODER_USER_AGENT` | | `sports-turf-be/1.0` | Identifying User-Agent, which Nominatim requires |
+| `GEOCODER_COUNTRY_CODES` | | – | Limit geocoding to these countries, e.g. `in` |
+| `GEOCODER_TIMEOUT_MS` | | `5000` | Geocoding request timeout |
+| `RAIN_WARNING_THRESHOLD` | | `60` | Rain % above which booking needs confirmation |
+| `FULL_REFUND_HOURS` | | `24` | Cancel at least this many hours ahead for a 100% refund |
+| `LATE_CANCEL_REFUND_PERCENT` | | `50` | Refund % for later cancellations |
+| `RAIN_REFUND_THRESHOLD` | | `60` | Rain % above which a late cancellation is still 100% |
+
+### Seed data
+
+`npm run seed` creates:
+
+- **Users:** 2 turf owners (`owner1@turf.test`, `owner2@turf.test`) and 3 players (`player1@turf.test` to `player3@turf.test`). All use the password `Password@123`.
+- **Turfs:** 8 turfs in Pune, Mumbai and Bengaluru, with a mix of sports, prices and opening hours. One is inactive.
+- **Bookings:** about 150, from yesterday to 6 days ahead. Yesterday's are `completed`, upcoming ones are `confirmed`, and some are `cancelled` with a simulated refund.
+
+## API overview
+
+Base path: `/api/v1`. 🔒 means the request needs `Authorization: Bearer <token>`; get a token from register or login.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/health` | Server and database status |
+| POST | `/auth/register` | Create an account and get a token |
+| POST | `/auth/login` | Log in and get a token |
+| GET | `/turfs?city=&sport=` | List active turfs |
+| GET | `/turfs/:id` | Turf details |
+| POST 🔒 | `/turfs` | Add a turf. Its location is geocoded from the address. |
+| PATCH 🔒 | `/turfs/:id` | Edit a turf (owner only) |
+| DELETE 🔒 | `/turfs/:id` | Delete a turf (owner only) |
+| GET | `/turfs/:id/slots?date=YYYY-MM-DD` | Hourly slots, each `free` / `booked` / `past`, with rain chance |
+| POST 🔒 | `/turfs/:id/bookings` | Book a slot: `{ date, startTime, acknowledgeRainRisk? }` |
+| GET 🔒 | `/bookings` | My bookings |
+| GET 🔒 | `/bookings/:id/refund-quote` | Refund I'd get if I cancelled now |
+| POST 🔒 | `/bookings/:id/cancel` | Cancel: `{ expectedRefundAmount }` |
+
+Errors look like `{ success: false, message, code?, details? }`. Notable codes:
+
+- `SLOT_TAKEN`: the slot is already booked.
+- `RAIN_RISK_UNACKNOWLEDGED`: rain chance is above 60%; resend with `acknowledgeRainRisk: true`.
+- `REFUND_CHANGED`: the refund changed since the quote; confirm again.
+- `SLOT_STARTED`: the slot has started and can't be cancelled.
+
+## Data model
+
+Three MongoDB collections.
+
+### User
+`name`, `email` (unique), `phone`, `password` (bcrypt hash, never returned by the API), `role` (`user` / `owner` / `admin`).
+
+### Turf
+`owner` (User who added it; can't be changed), `name`, `sports[]`, `address`, `city`, `location`, `pricePerHour`, `openingTime` / `closingTime` (`HH:mm`, closing after opening), `isActive`.
+
+- **Location:** stored as a GeoJSON point with a `2dsphere` index, ready for "near me" queries. It is always geocoded from the address; clients can't set it. The API returns it as `{ lat, lng }`.
+- **Slots are not stored.** They are generated on request: one per hour from opening until the last full hour before closing.
+
+### Booking
+`turf`, `user`, `date` (`YYYY-MM-DD`, local), `startTime` / `endTime` (`HH:mm`), `amount`, `status`, `weatherAtBooking`, `rainRiskAcknowledged`, `cancelledAt`, `refund`.
+
+- **`status`:** one of `pending`, `confirmed`, `cancelled` or `completed`.
+- **`weatherAtBooking`:** `{ available, rainChance, checkedAt }`, a snapshot of the forecast when the booking was made. The rain-check refund falls back to it if the weather API is down.
+- **`refund`:** `{ percent, amount, reason, rainChance, status: 'simulated', processedAt }`.
+- **No double bookings:** a **unique partial index** on `{ turf, date, startTime }` covering only `pending` and `confirmed` bookings. MongoDB rejects a second active booking for the same slot, even when two users click "Book" at the same moment. Cancelled bookings fall outside the index, so the slot can be booked again.
+
+### Refund rules
+
+| When cancelled | Refund |
+|---|---|
+| 24 hours or more before the slot | 100% |
+| Under 24 hours, chance of rain above 60% | 100% (rain check) |
+| Under 24 hours otherwise | 50% |
+| Slot already started | Can't cancel |
+
+## External services
+
+Both are free.
+
+| Purpose | Service | Notes |
+|---|---|---|
+| Address → coordinates | [OpenStreetMap Nominatim](https://nominatim.org/) | No key. Max 1 request/second per app. Requires attribution: "© OpenStreetMap contributors". |
+| Rain chance (next 3 days) | [WeatherAPI.com](https://www.weatherapi.com/) | Free key. Quota is per key. |
+| Rain chance (later dates, and fallback) | [Open-Meteo](https://open-meteo.com/) | No key. Free for non-commercial use. Quota is per IP. Requires attribution: "Weather data by Open-Meteo.com". |
+
+If the weather services are slow or down, slots and bookings still work with `rainChance: null`.
+
+## Limitations
+
+- **No payments.** Bookings are confirmed immediately, and refunds are only recorded with status `simulated`.
+- **One timezone for all turfs** (`APP_TIMEZONE`). Turfs in other timezones would need a per-turf setting.
+- **No overnight opening hours.** Closing time must be after opening time on the same day, so 18:00 to 02:00 isn't possible.
+- **Changing opening hours can create overlaps.** Moving opening from 06:00 to 06:30 shifts the slot times, and new bookings could then overlap existing ones. The unique index only catches identical start times.
+- **No "turfs near me" search yet.** The geo index is in place, but there's no endpoint for it.
+- **Geocoding:**
+  - A vague address may be placed in the wrong spot, and owners can't correct the location by hand.
+  - Nominatim's 1 request/second limit isn't enforced in the app.
+- **Weather:**
+  - Forecasts are cached in memory, so each server instance keeps its own copy and it's lost on restart.
+  - Open-Meteo's free tier is non-commercial, and on shared hosts such as Render other apps share its per-IP quota.
+- **The rain check uses the forecast at the time of cancelling.** It does not use the actual weather during the game.
+- **Basic auth.**
+  - JWT only: no refresh tokens, logout or password reset.
+  - Any logged-in user can add a turf; the `owner` role isn't enforced.
+- **Startup changes booking indexes.** It drops any booking index not defined in the code.
+- **Tests don't use a real database.** They mock MongoDB, so the unique-index behaviour is simulated rather than tested against a real MongoDB.
