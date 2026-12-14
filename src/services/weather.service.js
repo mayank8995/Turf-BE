@@ -44,7 +44,11 @@ async function fetchRainChance({ lat, lng, date }) {
 
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(env.weather.timeoutMs) });
-    if (!response.ok) return unavailable(`http_${response.status}`);
+    if (!response.ok) {
+      // Open-Meteo explains rejections in the body, e.g. { error: true, reason: "Invalid timezone" }.
+      const detail = await response.json().then((b) => b?.reason).catch(() => undefined);
+      return unavailable(`http_${response.status}`, detail);
+    }
 
     const body = await response.json();
     const times = body?.hourly?.time;
@@ -65,8 +69,8 @@ async function fetchRainChance({ lat, lng, date }) {
   }
 }
 
-function unavailable(reason) {
-  if (env.nodeEnv !== 'test') console.warn(`Weather unavailable: ${reason}`);
+function unavailable(reason, detail) {
+  if (env.nodeEnv !== 'test') console.warn(`Weather unavailable: ${reason}${detail ? ` (${detail})` : ''}`);
   return { available: false, reason };
 }
 

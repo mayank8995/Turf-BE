@@ -1,5 +1,34 @@
 import 'dotenv/config';
 
+/**
+ * Validates APP_TIMEZONE and fixes its spelling. Node accepts "asia/kolkata" or other
+ * lowercase spellings, but Open-Meteo rejects them (HTTP 400), which would silently turn
+ * every rain chance into null. So normalise to the canonical IANA spelling here.
+ */
+export function normalizeTimezone(raw) {
+  const tz = String(raw ?? '').trim();
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+  } catch {
+    throw new Error(`APP_TIMEZONE "${raw}" is not a valid IANA timezone (e.g. Asia/Kolkata)`);
+  }
+  const known = Intl.supportedValuesOf('timeZone').find((z) => z.toLowerCase() === tz.toLowerCase());
+  if (known) return known;
+  // Single-word zones are abbreviations: "utc" -> "UTC", "gmt" -> "GMT".
+  if (!tz.includes('/')) return tz.toUpperCase();
+  // Not in Node's list (e.g. "Asia/Kolkata" is listed only as its old alias "Asia/Calcutta"):
+  // capitalise each part, "asia/kolkata" or "ASIA/KOLKATA" -> "Asia/Kolkata",
+  // "america/new_york" -> "America/New_York".
+  if (tz === tz.toLowerCase() || tz === tz.toUpperCase()) {
+    return tz
+      .toLowerCase()
+      .split('/')
+      .map((part) => part.replace(/(^|[_-])([a-z])/g, (m, sep, c) => sep + c.toUpperCase()))
+      .join('/');
+  }
+  return tz;
+}
+
 const required = ['MONGO_URI', 'JWT_SECRET'];
 for (const key of required) {
   if (!process.env[key]) {
@@ -24,7 +53,7 @@ export const env = {
     timeoutMs: Number(process.env.GEOCODER_TIMEOUT_MS) || 5000,
   },
   // Turfs are assumed to be in this timezone (slot times, "today", weather hours).
-  timezone: process.env.APP_TIMEZONE || 'Asia/Kolkata',
+  timezone: normalizeTimezone(process.env.APP_TIMEZONE || 'Asia/Kolkata'),
   weather: {
     // Open-Meteo forecast API (free, no key; non-commercial use).
     baseUrl: process.env.WEATHER_BASE_URL || 'https://api.open-meteo.com',
