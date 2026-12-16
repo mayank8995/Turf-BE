@@ -2,8 +2,9 @@ import { Turf } from '../models/turf.model.js';
 import { Booking, ACTIVE_BOOKING_STATUSES } from '../models/booking.model.js';
 import { ApiError } from '../utils/ApiError.js';
 import { env } from '../config/env.js';
-import { generateSlots, isValidDate, isValidTime, nowInTimezone, toMinutes } from '../utils/time.js';
-import { getHourlyRainChance, rainChanceForSlot } from '../services/weather.service.js';
+import { generateSlots, isValidDate, isValidTime, nowInTimezone } from '../utils/time.js';
+import { rainChanceForSlot } from '../services/weather.service.js';
+import { getSlotsForDate, isPast, isRainy, weatherFor } from '../services/slot.service.js';
 
 const RAIN_RISK_CODE = 'RAIN_RISK_UNACKNOWLEDGED';
 
@@ -15,19 +16,6 @@ async function findActiveTurf(id) {
 
 function assertDate(date) {
   if (!isValidDate(date)) throw new ApiError(400, 'date must be a valid date in YYYY-MM-DD format');
-}
-
-function isPast(date, startTime, now) {
-  return date < now.date || (date === now.date && toMinutes(startTime) <= now.minutes);
-}
-
-function weatherFor(turf, date) {
-  const [lng, lat] = turf.location.coordinates;
-  return getHourlyRainChance({ lat, lng, date });
-}
-
-function isRainy(rainChance) {
-  return rainChance !== null && rainChance > env.booking.rainWarningThreshold;
 }
 
 function weatherSummary(weather) {
@@ -42,27 +30,7 @@ export async function getSlots(req, res) {
   assertDate(date);
   const turf = await findActiveTurf(req.params.id);
 
-  // Weather and bookings are independent: fetch in parallel. Weather never throws.
-  const [weather, bookings] = await Promise.all([
-    weatherFor(turf, date),
-    Booking.find({ turf: turf._id, date, status: { $in: ACTIVE_BOOKING_STATUSES } }).select('startTime'),
-  ]);
-
-  const booked = new Set(bookings.map((b) => b.startTime));
-  const now = nowInTimezone(env.timezone);
-
-  const slots = generateSlots(turf.openingTime, turf.closingTime).map((slot) => {
-    const status = isPast(date, slot.startTime, now) ? 'past' : booked.has(slot.startTime) ? 'booked' : 'free';
-    const rainChance = rainChanceForSlot(weather, slot.startTime);
-    return {
-      ...slot,
-      status,
-      available: status === 'free',
-      price: turf.pricePerHour,
-      rainChance,
-      rainWarning: isRainy(rainChance),
-    };
-  });
+  const { weather, slots } = await getSlotsForDate(turf, date);
 
   res.json({
     success: true,

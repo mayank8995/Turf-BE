@@ -80,6 +80,10 @@ The seed and clear scripts refuse to run when `NODE_ENV=production`.
 | `FULL_REFUND_HOURS` | | `24` | Cancel at least this many hours ahead for a 100% refund |
 | `LATE_CANCEL_REFUND_PERCENT` | | `50` | Refund % for later cancellations |
 | `RAIN_REFUND_THRESHOLD` | | `60` | Rain % above which a late cancellation is still 100% |
+| `META_PAGE_ID` / `META_PAGE_TOKEN` | | – | Facebook Page to post promotions to, and its Page token. Empty turns publishing off. See [Facebook Page promotion](#facebook-page-promotion). |
+| `META_GRAPH_VERSION` | | `v25.0` | Graph API version |
+| `PROMOTION_LINK` | | `https://turf-fe.vercel.app` | Link in each post. `:id` is replaced with the turf id. |
+| `PROMOTION_COOLDOWN_MINUTES` | | `30` | Same turf and date can't be posted again within this time, unless `force` is sent |
 | `TRUST_PROXY` | | `0` | Number of reverse proxies in front of the app. **Set `1` on Render**, see [Rate limiting](#rate-limiting). |
 | `RATE_LIMIT_ENABLED` | | `true` | `false` turns all rate limits off |
 | `RATE_LIMIT_MAX` / `_WINDOW_MS` | | `300` / 15 min | All API requests, per IP |
@@ -111,6 +115,8 @@ Base path: `/api/v1`. 🔒 means the request needs `Authorization: Bearer <token
 | DELETE 🔒 | `/turfs/:id` | Delete a turf (owner only) |
 | GET | `/turfs/:id/slots?date=YYYY-MM-DD` | Hourly slots, each `free` / `booked` / `past`, with rain chance |
 | POST 🔒 | `/turfs/:id/bookings` | Book a slot: `{ date, startTime, acknowledgeRainRisk? }` |
+| POST 🔒 | `/turfs/:id/promote` | Post the turf's free slots and rain chances to the Facebook Page (owner only): `{ date?, dryRun?, force? }` |
+| GET 🔒 | `/turfs/:id/promotions` | The turf's Facebook posts with live reactions, comments, shares and views (owner only) |
 | GET 🔒 | `/bookings` | My bookings |
 | GET 🔒 | `/bookings/:id/refund-quote` | Refund I'd get if I cancelled now |
 | POST 🔒 | `/bookings/:id/cancel` | Cancel: `{ expectedRefundAmount }` |
@@ -120,6 +126,8 @@ Errors look like `{ success: false, message, code?, details? }`. Notable codes:
 - `SLOT_TAKEN`: the slot is already booked.
 - `RAIN_RISK_UNACKNOWLEDGED`: rain chance is above 60%; resend with `acknowledgeRainRisk: true`.
 - `REFUND_CHANGED`: the refund changed since the quote; confirm again.
+- `NO_FREE_SLOTS` / `ALREADY_PROMOTED`: nothing to promote, or the date was posted in the last 30 minutes (send `force: true` to post again).
+- `META_AUTH_ERROR` / `META_PERMISSION_ERROR` / `META_RATE_LIMITED` / `META_API_ERROR`: Facebook rejected the request. `details.fbtraceId` identifies it in Meta's logs.
 - `SLOT_STARTED`: the slot has started and can't be cancelled.
 
 ## Rate limiting
@@ -165,14 +173,39 @@ Three MongoDB collections.
 | Under 24 hours otherwise | 50% |
 | Slot already started | Can't cancel |
 
+## Facebook Page promotion
+
+Turf owners can advertise their free slots on the platform's Facebook Page through the [Meta Graph API](https://developers.facebook.com/docs/pages-api/posts).
+
+1. `POST /turfs/:id/promote` takes the free slots for a date (default today; up to 6 days ahead) with their chance of rain, writes a post and publishes it to the Page. Send `dryRun: true` to see the text without publishing.
+2. The post is saved as a **Promotion** (turf, date, slots, text, Facebook post id and link).
+3. `GET /turfs/:id/promotions` lists them with **live** reactions, comments, shares and views read from the Graph API. If Facebook is slow or down, the posts are still listed, with `stats: null`.
+
+Details:
+
+- **Graph API calls:** `POST /{page-id}/feed` to publish; `GET /{post-id}?fields=reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0),shares,insights.metric(post_media_view)` for stats. `post_media_view` (views) replaced the retired impressions metrics.
+- **The token is sent in the `Authorization` header**, never in the URL, so it can't leak into logs.
+- **No double posts:** the same turf and date can't be promoted again within 30 minutes unless `force: true` is sent.
+- **One platform Page.** Posting to each owner's own Page would need Facebook Login and Meta's Advanced Access (App Review and business verification).
+
+### Setup
+
+1. Create a Facebook Page and a Meta app (developers.facebook.com) with the Pages use case.
+2. In [Graph API Explorer](https://developers.facebook.com/tools/explorer), generate a user token for the app with `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `pages_read_user_content` and `read_insights`, and allow it for the Page.
+3. Exchange it for a long-lived token (`GET /oauth/access_token?grant_type=fb_exchange_token`, needs the app id and secret), then read `GET /me/accounts` with it. The Page token it returns **does not expire**.
+4. Set `META_PAGE_ID` and `META_PAGE_TOKEN`.
+
+While the Meta app is in development mode this works without App Review, because the token belongs to an admin of the app and the Page is our own. Posts made then may be visible only to people with a role on the app.
+
 ## External services
 
-Both are free.
+All are free.
 
 | Purpose | Service | Notes |
 |---|---|---|
 | Address → coordinates | [OpenStreetMap Nominatim](https://nominatim.org/) | No key. Max 1 request/second per app. Requires attribution: "© OpenStreetMap contributors". |
 | Rain chance (next 3 days) | [WeatherAPI.com](https://www.weatherapi.com/) | Free key. Quota is per key. |
+| Promoting free slots on Facebook | [Meta Graph API](https://developers.facebook.com/docs/graph-api/) | Page token in `META_PAGE_TOKEN`. Works in development mode for an app admin's own Page. |
 | Rain chance (later dates, and fallback) | [Open-Meteo](https://open-meteo.com/) | No key. Free for non-commercial use. Quota is per IP. Requires attribution: "Weather data by Open-Meteo.com". |
 
 If the weather services are slow or down, slots and bookings still work with `rainChance: null`.

@@ -97,6 +97,19 @@ export const env = {
     // Booking, cancelling and turf changes, per logged-in user.
     writes: { windowMs: num('WRITE_RATE_LIMIT_WINDOW_MS', 10 * 60_000), limit: num('WRITE_RATE_LIMIT_MAX', 30) },
   },
+  // Meta Graph API: the platform's Facebook Page, where turf owners promote free slots.
+  // Page token: long-lived user token exchanged for a Page token, which does not expire.
+  meta: {
+    graphBaseUrl: process.env.META_GRAPH_BASE_URL || 'https://graph.facebook.com',
+    graphVersion: process.env.META_GRAPH_VERSION || 'v25.0',
+    pageId: (process.env.META_PAGE_ID || '').trim(),
+    pageToken: (process.env.META_PAGE_TOKEN || '').trim(),
+    timeoutMs: Number(process.env.META_TIMEOUT_MS) || 8000,
+    // Link in each post. ":id" is replaced with the turf id, e.g. https://site/turfs/:id
+    bookingLink: process.env.PROMOTION_LINK || 'https://turf-fe.vercel.app',
+    // Same turf and date can't be promoted again within this window (stops double posts).
+    repromoteAfterMinutes: Number(process.env.PROMOTION_COOLDOWN_MINUTES ?? 30),
+  },
   booking: {
     // Booking a slot whose chance of rain is above this % needs explicit acknowledgement.
     rainWarningThreshold: Number(process.env.RAIN_WARNING_THRESHOLD ?? 60),
