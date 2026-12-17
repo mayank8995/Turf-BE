@@ -18,11 +18,15 @@ export function weatherFor(turf, date) {
   return getHourlyRainChance({ lat, lng, date });
 }
 
-/** @returns {Promise<{ weather, slots: Array<{ startTime, endTime, status, available, price, rainChance, rainWarning }> }>} */
-export async function getSlotsForDate(turf, date) {
+/**
+ * @param options.withWeather false to skip the weather lookup (rainChance is then null), for
+ *                            callers that only need free/booked and must answer fast.
+ * @returns {Promise<{ weather, slots: Array<{ startTime, endTime, status, available, price, rainChance, rainWarning }> }>}
+ */
+export async function getSlotsForDate(turf, date, { withWeather = true } = {}) {
   // Weather and bookings are independent: fetch in parallel. Weather never throws.
   const [weather, bookings] = await Promise.all([
-    weatherFor(turf, date),
+    withWeather ? weatherFor(turf, date) : { available: false },
     Booking.find({ turf: turf._id, date, status: { $in: ACTIVE_BOOKING_STATUSES } }).select('startTime'),
   ]);
 

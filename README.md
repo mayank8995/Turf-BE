@@ -117,6 +117,7 @@ Base path: `/api/v1`. 🔒 means the request needs `Authorization: Bearer <token
 | POST 🔒 | `/turfs/:id/bookings` | Book a slot: `{ date, startTime, acknowledgeRainRisk? }` |
 | POST 🔒 | `/turfs/:id/promote` | Post the turf's free slots and rain chances to the Facebook Page (owner only): `{ date?, dryRun?, force? }` |
 | GET 🔒 | `/turfs/:id/promotions` | The turf's Facebook posts with live reactions, comments, shares and views (owner only) |
+| GET | `/share/turfs/:id?date=` | Link preview for sharing a turf: link-preview bots (Facebook, WhatsApp, …) get Open Graph tags with the free slots for the date; people are redirected to the booking page |
 | GET 🔒 | `/bookings` | My bookings |
 | GET 🔒 | `/bookings/:id/refund-quote` | Refund I'd get if I cancelled now |
 | POST 🔒 | `/bookings/:id/cancel` | Cancel: `{ expectedRefundAmount }` |
@@ -187,7 +188,8 @@ Details:
 - **Graph API calls:** `POST /{page-id}/feed` to publish; `GET /{post-id}?fields=reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0),shares,insights.metric(post_media_view)` for stats. `post_media_view` (views) replaced the retired impressions metrics.
 - **The token is sent in the `Authorization` header**, never in the URL, so it can't leak into logs.
 - **No double posts:** the same turf and date can't be promoted again within 30 minutes unless `force: true` is sent.
-- **One platform Page.** Posting to each owner's own Page would need Facebook Login and Meta's Advanced Access (App Review and business verification).
+- **One platform Page.** Posting to each owner's own Page through the API would need Facebook Login and Meta's Advanced Access (App Review and business verification).
+- **Sharing on the owner's own Page, without approval.** The frontend's "Share on my own Page" button copies the post text and opens Facebook's share window (`sharer.php`), so the owner posts it themselves and the app needs no permissions. It shares `GET /share/turfs/:id?date=`, whose Open Graph tags give the link card the turf name and free slots (a single-page app alone would show a blank card). These posts have no stats and are not kept in sync, as the app doesn't know about them.
 
 ### Setup
 
