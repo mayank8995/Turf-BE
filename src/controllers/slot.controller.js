@@ -5,6 +5,7 @@ import { env } from '../config/env.js';
 import { generateSlots, isValidDate, isValidTime, nowInTimezone } from '../utils/time.js';
 import { rainChanceForSlot } from '../services/weather.service.js';
 import { getSlotsForDate, isPast, isRainy, weatherFor } from '../services/slot.service.js';
+import { syncPromotionsFor } from '../services/promotionSync.service.js';
 
 const RAIN_RISK_CODE = 'RAIN_RISK_UNACKNOWLEDGED';
 
@@ -98,6 +99,9 @@ export async function createBooking(req, res) {
     if (err.code === 11000) throw new ApiError(409, 'This slot is already booked', { code: 'SLOT_TAKEN' });
     throw err;
   }
+
+  // Mark the slot as booked in any Facebook post for this day. Background: not awaited.
+  syncPromotionsFor(turf._id, date);
 
   res.status(201).json({
     success: true,

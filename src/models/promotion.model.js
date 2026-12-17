@@ -17,11 +17,15 @@ const promotionSchema = new mongoose.Schema(
         rainChance: { type: Number, default: null },
       },
     ],
+    // Current text of the post. Edited as slots get booked or freed (see promotionSync.service.js),
+    // without the "Updated at" line, so an unchanged slot list doesn't trigger another edit.
     message: { type: String, required: true },
     link: String,
+    soldOut: { type: Boolean, default: false },
     facebook: {
       postId: { type: String, required: true },
       permalinkUrl: String,
+      lastEditedAt: Date,
     },
   },
   { timestamps: true, toJSON: { versionKey: false } }

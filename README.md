@@ -180,6 +180,7 @@ Turf owners can advertise their free slots on the platform's Facebook Page throu
 1. `POST /turfs/:id/promote` takes the free slots for a date (default today; up to 6 days ahead) with their chance of rain, writes a post and publishes it to the Page. Send `dryRun: true` to see the text without publishing.
 2. The post is saved as a **Promotion** (turf, date, slots, text, Facebook post id and link).
 3. `GET /turfs/:id/promotions` lists them with **live** reactions, comments, shares and views read from the Graph API. If Facebook is slow or down, the posts are still listed, with `stats: null`.
+4. **Posts stay accurate.** When a slot on a promoted day is booked or cancelled, the post is edited (`POST /{post-id}` with the new text): booked slots are marked "❌ Booked", the headline becomes "X of Y slots still free" or "SOLD OUT", freed slots show as free again, and an "🔄 Updated" time is added. This runs in the background after the booking has been answered, so Facebook never delays or fails a booking. Syncs for the same turf and day run one at a time (newest state posted last), and a post isn't edited when its slot list hasn't changed.
 
 Details:
 

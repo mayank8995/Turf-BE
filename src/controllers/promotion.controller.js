@@ -45,7 +45,7 @@ export async function promoteTurf(req, res) {
   }
 
   const link = bookingLinkFor(turf._id);
-  const message = buildPromotionMessage({ turf, date, freeSlots, today, link });
+  const message = buildPromotionMessage({ turf, date, slots: freeSlots, today, link });
 
   if (dryRun === true) {
     return res.json({ success: true, data: { dryRun: true, date, freeSlots, message, link } });

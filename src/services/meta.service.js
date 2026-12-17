@@ -98,6 +98,14 @@ export async function publishPagePost({ message, link }) {
   return { id, permalinkUrl };
 }
 
+/**
+ * Replaces the text of a post the Page published (POST /{post-id} with a new message).
+ * Same permission as publishing (pages_manage_posts). The link preview can't be changed.
+ */
+export async function editPagePost(postId, message) {
+  await graph('POST', postId, { message });
+}
+
 const STATS_FIELDS = [
   'permalink_url',
   'reactions.summary(total_count).limit(0)', // counts only, not the list of people

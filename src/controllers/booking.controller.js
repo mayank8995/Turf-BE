@@ -5,6 +5,7 @@ import { env } from '../config/env.js';
 import { daysBetween, nowInTimezone, toMinutes } from '../utils/time.js';
 import { getHourlyRainChance, rainChanceForSlot } from '../services/weather.service.js';
 import { computeRefund, describeRefund } from '../services/refund.service.js';
+import { syncPromotionsFor } from '../services/promotionSync.service.js';
 
 async function findOwnBooking(id, userId) {
   const booking = await Booking.findById(id);
@@ -125,6 +126,9 @@ export async function cancelBooking(req, res) {
   if (!cancelled) {
     throw new ApiError(409, 'Booking was already cancelled', { code: 'BOOKING_NOT_ACTIVE' });
   }
+
+  // The slot is free again: show it as free in any Facebook post for this day. Not awaited.
+  syncPromotionsFor(cancelled.turf, cancelled.date);
 
   res.json({
     success: true,
