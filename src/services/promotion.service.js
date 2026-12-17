@@ -3,8 +3,6 @@
 import { env } from '../config/env.js';
 import { daysBetween } from '../utils/time.js';
 
-const MAX_SLOTS_LISTED = 6; // longer lists are hard to read on a phone
-
 const capitalise = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const hashtag = (s) => `#${String(s).replace(/[^\p{L}\p{N}]/gu, '')}`;
 
@@ -41,15 +39,14 @@ export function buildPromotionMessage({ turf, date, freeSlots, today, link }) {
   const place = turf.city ? `${turf.name}, ${turf.city}` : turf.name;
   const sports = (turf.sports ?? []).map(capitalise).join(' · ');
 
-  const listed = freeSlots.slice(0, MAX_SLOTS_LISTED);
-  const more = freeSlots.length - listed.length;
-
+  // Every free slot is listed. A long post is collapsed by Facebook itself, with its own
+  // "See more" that expands the full list. A day of hourly slots (at most 24 lines) is far
+  // below Facebook's ~63,000-character post limit.
   const lines = [
     `🏟️ ${place}: ${freeSlots.length} free slot${freeSlots.length === 1 ? '' : 's'} ${when}`,
     `${sports} · ₹${turf.pricePerHour}/hour`,
     '',
-    ...listed.map((s) => `🕒 ${s.startTime}–${s.endTime}${rainLabel(s.rainChance)}`),
-    ...(more > 0 ? [`…and ${more} more`] : []),
+    ...freeSlots.map((s) => `🕒 ${s.startTime}–${s.endTime}${rainLabel(s.rainChance)}`),
     '',
     `📍 ${turf.address}`,
   ];

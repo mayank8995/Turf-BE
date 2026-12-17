@@ -154,6 +154,22 @@ describe('POST /turfs/:id/promote', () => {
     assert.equal(graphCalls(fetchMock).length, 0);
   });
 
+  it('lists every free slot in the post, however many (Facebook adds its own "See more")', async () => {
+    mockFetch();
+    mockBookedSlots();
+    // A long day: 06:00 to 23:00 is 17 hourly slots.
+    mock.method(Turf, 'findById', async () => Turf.hydrate({ ...turf.toObject(), closingTime: '23:00' }));
+
+    const res = await promote({ date: TOMORROW, dryRun: true });
+
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const { message, freeSlots } = res.body.data;
+    assert.equal(freeSlots.length, 17);
+    assert.equal(message.match(/^🕒 /gmu).length, 17);
+    assert.match(message, /🕒 22:00–23:00/); // the last slot of the day is there too
+    assert.doesNotMatch(message, /more/i);
+  });
+
   it('defaults to today and leaves out slots that have already started', async () => {
     mockFetch();
     mockBookedSlots();
